@@ -1,6 +1,6 @@
 // Keeps the AHRS page usable with no signal. Network first, saved copy when offline.
-const NAME='ahrs-v1';
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(NAME).then(c=>c.add('./')))});
+const NAME='ahrs-v2';
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(NAME).then(c=>Promise.all([c.add('./'),c.add('places.csv').catch(()=>{})])))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
   if(e.request.method!=='GET')return;
