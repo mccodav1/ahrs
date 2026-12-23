@@ -20,7 +20,8 @@ footer{background:#0c0f12;padding:8px calc(10px + env(safe-area-inset-right)) ca
 dl{display:flex;flex:1 1 300px;margin:0}
 dl div{flex:1}dt{font-size:13px;color:#aeb8c0}dd{margin:0;font-size:18px;font-weight:700;white-space:nowrap}
 .gps{color:#ff7bff}
-.btns{display:flex;gap:8px;flex:1 1 300px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 300px}.btns button{flex:1 1 30%}
+@media(orientation:landscape) and (max-height:500px){footer{flex-wrap:nowrap}dl{flex:1 1 230px!important}dt{font-size:12px!important}dd{font-size:15px!important}#hit{flex:1 1 200px!important}footer .btns{flex:2 1 400px;flex-wrap:nowrap}footer .btns button{flex:1;font-size:13px;padding:4px}}
 button{font:inherit;font-size:15px;line-height:1.2;font-weight:700;min-height:44px;border:0;border-radius:6px;padding:6px 8px;background:#2c353d;color:#fff;flex:1}
 button:focus-visible{outline:3px solid #ffe14a;outline-offset:2px}
 button.go{background:#ffe14a;color:#111}
@@ -56,8 +57,8 @@ h1{font-size:32px;line-height:1.05;margin:0 0 8px}p{margin:0 0 12px}
 <div><dt>Climb fpm</dt><dd id="vs" class="gps">---</dd></div>
 <div><dt>Turn °/s</dt><dd id="tr">---</dd></div>
 <div><dt>Load G</dt><dd id="g">---</dd></div></dl>
-<div class="btns" id="bA"><button id="level">Set level</button><button id="src">Heading: auto</button><button id="point" class="go">Point to ID</button></div>
-<div class="btns" id="bB" hidden><button id="back">Horizon</button><button id="camB">Camera</button><button id="pos">Position</button><button id="north">Compass</button></div>
+<div class="btns" id="bA"><button id="level">Set level</button><button id="src">Heading: phone</button><button id="cit">Cities: major</button><button id="nose">Align to nose</button><button id="point" class="go">Point to ID</button></div>
+<div class="btns" id="bB" hidden><button id="back">Horizon</button><button id="camB">Camera</button><button id="pos">Position</button><button id="show">Show: all</button><button id="nose2">Align to nose</button><button id="north">Reset compass</button></div>
 </footer>
 <script id="ahrs">
 /* ---------- Estimator. All vectors are in the phone's frame (x right, y top, z out of the screen). ---------- */
@@ -70,7 +71,7 @@ const unit=a=>{const l=len(a)||1;return[a[0]/l,a[1]/l,a[2]/l]};
 const wrap=a=>((a+180)%360+360)%360-180, m360=a=>(a%360+360)%360;
 
 class Ahrs{
-  constructor(){this.u=null;this.F=null;this.n=null;this.hand=false;this.held=false;this.gRate=0;this.trk=null;this.rate=0;this.load=1;this.ball=0;this.V=0;this.Vdot=0;this.scrR=[1,0,0];this.scrU=[0,1,0];this.age=0;this.decl=0}
+  constructor(){this.u=null;this.F=null;this.n=null;this.hand=false;this.held=false;this.gRate=0;this.trk=null;this.rate=0;this.load=1;this.ball=0;this.V=0;this.Vdot=0;this.scrR=[1,0,0];this.scrU=[0,1,0];this.age=0;this.decl=0;this.handT=0;this.fast=false;this.cAge=0}
   // n is magnetic north in the phone's frame, so heading survives any change of mount
   get hdg(){if(!this.n)return null;const E=cross(this.n,this.u);return m360(Math.atan2(dot(this.F,E),dot(this.F,this.n))/D)}
   northFrom(v,h){const f=unit(mix(v,this.u,-dot(v,this.u))),r=cross(f,this.u);return mix(mix([0,0,0],f,Math.cos(h*D)),r,-Math.sin(h*D))}
@@ -87,7 +88,10 @@ class Ahrs{
     const fu=dot(this.F,u),yaw=-(dot(w,u)-dot(w,this.F)*fu)/Math.max(.05,1-fu*fu)/D;
     // 2. Take out turning and speed-change acceleration, known only with GPS speed
     let a=[0,0,0];const moving=this.V>10;
-    if(this.hand){ // phone aimed by hand: only GPS says how the aircraft is turning
+    // A turn needing over 1.2 G sideways, or a phone facing away from the track, means it is being held
+    if(moving&&(Math.abs(yaw)*D*this.V>1.2*G||(this.n&&this.trk!=null&&Math.abs(wrap(this.hdg+this.decl-this.trk))>25)))this.handT=10;
+    else this.handT=Math.max(0,this.handT-dt);
+    if(this.hand||this.handT>0){ // phone aimed by hand: only GPS says how the aircraft is turning
       if(moving&&this.n&&this.trk!=null){
         const t=(this.trk-this.decl)*D,E=cross(this.n,this.u),fw=mix(mix([0,0,0],this.n,Math.cos(t)),E,Math.sin(t));
         a=mix(mix([0,0,0],fw,this.Vdot),cross(fw,this.u),this.V*this.gRate);
@@ -102,7 +106,7 @@ class Ahrs{
     u=unit(mix(u,mix(unit(up),u,-1),Math.min(1,dt/tau*trust)));
     this.u=u;
     if(this.n){const n=mix(this.n,cross(w,this.n),-dt);this.n=unit(mix(n,u,-dot(n,u)))}
-    if(this.trk!=null&&!this.hand)this.trk=m360(this.trk+yaw*dt);
+    if(this.trk!=null)this.trk=m360(this.trk+this.gRate/D*dt); // GPS only: turning the phone is not turning the aircraft
     const k=Math.min(1,dt/.4);
     this.rate+=(yaw-this.rate)*k;
     this.load+=(dot(f,this.U)/G-this.load)*k;
@@ -122,7 +126,8 @@ class Ahrs{
     const flat=v=>mix(v,this.u,-dot(v,this.u));
     let r=flat([0,1,0]);if(len(r)<.7)r=flat([0,0,-1]);
     const N=this.northFrom(r,h);
-    if(!this.n){this.n=N;return}
+    if(!this.n){this.n=N;this.cAge=0;return}
+    if(this.fast&&(this.cAge+=dt)>3)this.held=true; // in an aircraft or car: read the compass once, then trust the gyro
     if(this.held)return; // lined up by hand: the gyro holds it from here
     const e=Math.atan2(dot(N,cross(this.n,this.u)),dot(N,this.n))/D;
     if(Math.abs(e)>40)this.n=N;else this.spin(e*Math.min(1,dt/2));
@@ -202,7 +207,7 @@ $('start').onclick=async()=>{
       try{await DeviceOrientationEvent.requestPermission()}catch(e){}
     }
   }catch(e){return say(e.name==='NotAllowedError'&&motionState!=='unavailable'?'The request was blocked. Tap Start sensors again. If it repeats, check that this page is open in Safari, not inside another app.':SAFARI)}
-  A=new Ahrs();A.screen(angle());if(pos)A.decl=declin(pos.la,pos.lo);if(view==='point')A.hand=true;mode='live';lastMotion=0;sign=0;orientSeen=false;tMotion=performance.now();
+  A=new Ahrs();A.screen(angle());if(pos)A.decl=declin(pos.la,pos.lo),A.fast=pos.v>15;if(view==='point')A.hand=true;mode='live';lastMotion=0;sign=0;orientSeen=false;tMotion=performance.now();
   gps={spd:null,alt:null,vs:null,t:0,err:'GPS searching',acc:null};prev=null;
   addEventListener('devicemotion',onAccForSign);addEventListener('devicemotion',onMotion);addEventListener('deviceorientation',onOrient);
   if(watch!=null)navigator.geolocation.clearWatch(watch);
@@ -227,7 +232,7 @@ function simStep(dt){
   const V=S.V,yd=G*Math.tan(ph)/V,p=pd-yd*Math.sin(th),q=td*Math.cos(ph)+yd*Math.sin(ph)*Math.cos(th),r=-td*Math.sin(ph)+yd*Math.cos(ph)*Math.cos(th);
   const f=[G*Math.sin(th),r*V-G*Math.sin(ph)*Math.cos(th),-q*V-G*Math.cos(ph)*Math.cos(th)];
   const v=a=>mix(mix(mix([0,0,0],S.F,a[0]),S.R,a[1]),S.U,-a[2]);
-  A.V=V;S.ps=m360(S.ps+yd/D*dt);S.alt+=V*Math.sin(th)*dt;
+  A.V=V;A.gRate=yd;S.ps=m360(S.ps+yd/D*dt);S.alt+=V*Math.sin(th)*dt;
   pos.la+=V*Math.cos(S.ps*D)*dt/111195;pos.lo+=V*Math.sin(S.ps*D)*dt/111195/Math.cos(pos.la*D);pos.h=S.alt;pos.t=performance.now();
   A.step(v([p,q,r]),v(f),dt);if(A.hdg==null)A.hdg=S.ps;
   if((S.fix+=dt)>=1){S.fix=0;A.track(S.ps)}
@@ -236,14 +241,24 @@ function simStep(dt){
 }
 let panT=0;
 function panStep(dt){ // phone held upright, sweeping slowly; dragging still works
-  panT+=dt;const w=.06*Math.cos(panT*.25);A.V=0;
+  panT+=dt;const w=.06*Math.cos(panT*.25);A.V=0;A.gRate=0;
   A.step(mix([0,0,0],A.u,-w),mix([0,0,0],A.u,G),dt);
   gps.t=lastMotion=performance.now();pos.t=gps.t;
 }
 $('demo').onclick=()=>{setView('pfd');startDemo()};
 $('level').onclick=()=>{if(A.u)A.setLevel()};
-const SRC=['auto','compass','GPS'];
-$('src').onclick=()=>{source=(source+1)%3;$('src').textContent='Heading: '+SRC[source]};
+$('src').onclick=()=>{source=1-source;$('src').textContent='Heading: '+(source?'GPS track':'phone')};
+// Hold the phone facing the front of the aircraft: its heading becomes the GPS (or typed) track
+let note='',noteT=0;const tell=t=>{note=t;noteT=performance.now()};
+$('nose').onclick=$('nose2').onclick=()=>{
+  const t=A.trk??(pos&&pos.v>5?pos.trk:null);
+  if(!A.u||t==null)return tell('Needs a GPS or typed track first');
+  A.hdg=m360(t-A.decl);A.held=true;tell('Aligned to track '+String(Math.round(t)%360||360).padStart(3,'0')+'°');
+};
+let cities='major',show='all';try{cities=localStorage.ahrsCities||cities;show=localStorage.ahrsShow||show}catch(e){}
+const saveSet=()=>{$('cit').textContent='Cities: '+cities;$('show').textContent='Show: '+show;tNear=0;try{localStorage.ahrsCities=cities;localStorage.ahrsShow=show}catch(e){}};
+$('cit').onclick=()=>{cities={off:'major',major:'more',more:'off'}[cities];saveSet()};
+$('show').onclick=()=>{show=show==='all'?'major':'all';saveSet()};
 
 /* ---------- Drawing ---------- */
 let W=0,H=0,T=0,IL=0,IR=0;
@@ -305,14 +320,15 @@ function tape(left,top,w,h,val,step,label,unit,right){
   font(13);text(label,left+w/2,top+12);text(unit,left+w/2,top+28,'#aeb8c0');
   x.restore();
 }
-function heading(cx,top,h,val,label,color){
-  x.fillStyle='#0c0f12aa';x.fillRect(0,top,W,h);const px=Math.max(4,W/110);
+function heading(cx,top,h,val,label,color,px,bug){
+  x.fillStyle='#0c0f12aa';x.fillRect(0,top,W,h);
   if(val!=null){
     x.strokeStyle='#fff';x.lineWidth=1.5;font(15);const span=W/2/px+10;
     for(let d=Math.ceil((val-span)/5)*5;d<val+span;d+=5){
       const X=cx+(d-val)*px,m=m360(d);line(X,top,X,top+(d%10?6:11));
-      if(d%30===0)text({0:'N',90:'E',180:'S',270:'W'}[m]||m/10,X,top+22);
+      if(d%10===0)text({0:'N',90:'E',180:'S',270:'W'}[m]||m/10,X,top+22);
     }
+    if(bug!=null){const X=cx+wrap(bug-val)*px;x.fillStyle='#ff7bff';poly(X,top,X-7,top+7,X,top+14,X+7,top+7);x.fill()} // GPS track
   }
   x.fillStyle='#0c0f12';x.fillRect(cx-62,top+h-29,124,29);
   x.fillStyle=color;poly(cx,top+1,cx-7,top-11,cx+7,top-11);x.fill();
@@ -321,7 +337,7 @@ function heading(cx,top,h,val,label,color){
 }
 
 /* ---------- Point to ID ---------- */
-let view='pfd',pos=null,places=null,near=[],tNear=0,stream=null,hit=null,loadErr='';
+let view='pfd',pos=null,places=null,near=[],major=[],tNear=0,stream=null,hit=null,loadErr='';
 const KIND={c:'City',a:'Airport',p:'Peak',l:'Lake'},DOT={c:'#ffe14a',a:'#7ff0ff',p:'#fff',l:'#8fc1ff'};
 // Magnetic variation (World Magnetic Model, 2027), east positive: every 10° from 80S, 180W
 const DEC=[[128,116,105,95,86,77,69,60,53,45,37,30,22,15,7,0,-8,-16,-24,-32,-41,-50,-59,-68,-78,-88,-98,-109,-120,-132,-145,-159,-174,171,156,142,128],[86,78,71,66,61,56,51,46,40,34,28,22,16,10,4,-2,-8,-14,-21,-28,-36,-45,-53,-61,-70,-78,-86,-95,-104,-115,-130,-152,173,137,112,97,86],[49,47,46,44,42,41,39,36,33,28,22,16,10,4,-1,-5,-10,-14,-20,-27,-35,-43,-51,-58,-64,-69,-73,-76,-77,-74,-61,-17,31,45,49,50,49],[32,32,32,31,31,30,30,29,27,23,17,10,2,-4,-9,-12,-14,-17,-21,-27,-35,-42,-49,-54,-57,-58,-57,-52,-43,-29,-13,3,15,23,28,31,32],[23,23,23,23,23,23,23,22,21,18,12,4,-5,-12,-17,-19,-20,-20,-22,-26,-32,-38,-43,-46,-46,-44,-38,-30,-20,-11,-3,4,10,15,19,22,23],[17,18,18,18,17,17,17,16,15,12,6,-3,-12,-18,-22,-24,-24,-23,-21,-20,-23,-28,-31,-33,-31,-28,-22,-15,-8,-3,1,4,7,11,14,16,17],[14,14,14,14,14,13,12,12,11,8,1,-7,-16,-21,-24,-24,-23,-19,-15,-11,-10,-12,-16,-18,-18,-15,-11,-7,-3,0,1,3,5,8,11,13,14],[11,11,11,11,11,10,10,9,8,4,-2,-10,-17,-21,-22,-21,-17,-13,-8,-4,-2,-2,-5,-8,-9,-8,-6,-3,0,1,1,2,4,6,9,11,11],[10,10,9,9,9,9,8,8,6,2,-4,-11,-17,-20,-19,-16,-12,-7,-4,-1,1,2,0,-2,-4,-4,-3,-2,0,0,0,0,2,5,7,9,10],[9,9,9,9,9,9,8,7,5,0,-6,-12,-16,-18,-16,-12,-8,-4,-1,1,3,3,2,0,-1,-1,-1,-1,0,-1,-2,-2,0,3,6,8,9],[8,9,9,10,10,10,9,7,4,-1,-7,-12,-15,-16,-13,-10,-6,-2,0,2,3,4,3,2,1,0,0,-1,-1,-2,-4,-4,-3,0,3,6,8],[6,8,10,11,12,12,11,8,4,-2,-8,-13,-15,-14,-12,-8,-5,-1,1,3,4,5,5,4,3,2,1,0,-2,-4,-6,-7,-6,-4,0,3,6],[4,7,10,12,14,14,13,10,5,-2,-9,-14,-15,-14,-12,-8,-5,-1,2,4,5,6,6,6,6,5,4,1,-2,-6,-9,-10,-9,-7,-4,0,4],[2,6,10,13,15,16,15,11,5,-3,-11,-16,-18,-16,-14,-10,-6,-2,1,4,6,8,10,11,11,10,7,3,-2,-7,-11,-13,-12,-10,-6,-2,2],[1,5,10,14,17,18,17,13,4,-6,-15,-21,-22,-21,-17,-13,-9,-4,1,5,9,12,15,17,18,17,13,6,-2,-9,-14,-16,-15,-12,-9,-4,1],[-2,4,9,13,17,19,17,12,0,-14,-24,-29,-29,-27,-23,-17,-12,-6,0,6,12,17,22,26,29,29,25,16,3,-9,-16,-19,-18,-15,-11,-7,-2],[-8,-3,2,6,8,7,2,-10,-24,-35,-39,-39,-37,-32,-26,-19,-12,-5,2,10,17,25,32,38,44,48,51,48,36,11,-13,-22,-24,-22,-18,-13,-8]];
@@ -329,7 +345,7 @@ function declin(la,lo){
   const y=Math.max(0,Math.min(15.999,(la+80)/10)),X=Math.max(0,Math.min(35.999,(lo+180)/10)),i=y|0,j=X|0,a=y-i,b=X-j,o=DEC[i][j];
   const n=v=>o+wrap(v-o);return o*(1-a)*(1-b)+n(DEC[i][j+1])*(1-a)*b+n(DEC[i+1][j])*a*(1-b)+n(DEC[i+1][j+1])*a*b;
 }
-function setPos(la,lo,h,v,trk,from){pos={la,lo,h,v,trk,from,t:performance.now()};A.decl=from==='demo'?0:declin(la,lo)}
+function setPos(la,lo,h,v,trk,from){pos={la,lo,h,v,trk,from,t:performance.now()};A.decl=from==='demo'?0:declin(la,lo);A.fast=v>15}
 // Carry the last position forward: briefly for GPS, for as long as needed when typed in
 function here(){
   const s=Math.min((performance.now()-pos.t)/1000,pos.from==='gps'?60:7200),d=pos.v*s/111195;
@@ -355,7 +371,9 @@ function pick(o){ // every second: what could be in sight, most prominent first
     if(d>Math.min(400000,reach(q.k==='p'?q.e:0))||d<150)continue;
     q.p=Math.sqrt(q.w)/(d+3000);out.push(q);
   }
-  near=out.sort((a,b)=>b.p-a.p).slice(0,500);
+  out.sort((a,b)=>b.p-a.p);
+  major=[];for(const q of out.filter(q=>q.k==='c'&&q.w>=75000).sort((a,b)=>b.w-a.w))if(!major.some(m=>geo(q,m)[0]<35000))major.push(q);
+  major.sort((a,b)=>b.p-a.p);near=out.slice(0,500);
 }
 const FOV=64; // assumed angle across the long side of the iPhone's main camera video
 function drawPoint(n){
@@ -377,7 +395,7 @@ function drawPoint(n){
     for(let h=0;h<360;h+=30){const t=h*D-dc,v=mix(mix([0,0,0],A.n,Math.cos(t)),E,Math.sin(t)),z=-v[2];if(z<.2)continue;
       const X=cx+f*dot(v,A.scrR)/z;if(X>10&&X<W-10)text({0:'N',90:'E',180:'S',270:'W'}[h]||String(h).padStart(3,'0'),X,T+18)}
     const vis=[];let best=1e9;
-    for(const q of near){
+    for(const q of show==='major'?major:near){
       const[d,br]=geo(q,o),t=br-dc,drop=(o.h-q.e+d*d/14.65e6)/d; // Earth's curve, with normal refraction
       const v=mix(mix(mix([0,0,0],A.n,Math.cos(t)),E,Math.sin(t)),A.u,-drop),z=-v[2];if(z<.15)continue;
       const X=cx+f*dot(v,A.scrR)/z,Y=cy-f*dot(v,A.scrU)/z;
@@ -403,12 +421,30 @@ function drawPoint(n){
     }
   }
   x.strokeStyle='#111';x.lineWidth=5;for(let i=0;i<2;i++){x.beginPath();x.arc(cx,cy,24,0,7);x.stroke();x.strokeStyle='#fff';x.lineWidth=2}
-  const tag=msg||(mode==='demo'?'Demo, not real data':pos.from==='gps'&&n-pos.t>10000?'GPS lost, position estimated':pos.from==='typed'?'Typed position':'');
+  const tag=n-noteT<2500&&note?note:msg||(mode==='demo'?'Demo, not real data':pos.from==='gps'&&n-pos.t>10000?'GPS lost, position estimated':pos.from==='typed'?'Typed position':'');
   if(tag){font(15,1);const w=x.measureText(tag).width+20;x.fillStyle='#ffe14a';x.fillRect(cx-w/2,H-34,w,26);text(tag,cx,H-20,'#111')}
   if(n-tText>200){tText=n;
     $('hName').textContent=hit?hit.q.n+(hit.q.s?', '+hit.q.s:''):'Nothing under the circle';
     $('hInfo').textContent=hit?`${KIND[hit.q.k]}, ${(hit.d/1852).toFixed(hit.d<18520?1:0)} nm at ${String(Math.round(m360(hit.br/D))%360||360).padStart(3,'0')}° true`+(hit.q.k==='c'?`, pop. ${hit.q.w.toLocaleString()}`:hit.q.k==='l'?'':`, ${Math.round(hit.q.e*3.28084).toLocaleString()} ft`):'Drag sideways until a dot sits on something you recognize';
-    $('north').textContent=A.held?'Use compass':'Compass on';
+  }
+}
+// Cities on the attitude indicator, at its own scale. hd: true heading at the center
+function drawCities(cx,cy,ppd,P,R,hd,l,r,t,b,rad){
+  if(!pos||!places)return;const o=here(),n=performance.now();if(n-tNear>1000){tNear=n;pick(o)}
+  const cs=Math.cos(R*D),sn=Math.sin(R*D),vis=[],boxes=[[cx-24,cy-rad-18,48,46],[cx-rad*.82,cy-6,rad*.42,24],[cx+rad*.4,cy-6,rad*.42,24]];
+  for(const q of cities==='major'?major:near){
+    if(q.k!=='c')continue;const[d,br]=geo(q,o),az=wrap(br/D-hd);if(Math.abs(az)>60)continue;
+    const X0=az*ppd,Y0=(P+Math.atan((o.h-q.e+d*d/14.65e6)/d)/D)*ppd,X=cx+X0*cs+Y0*sn,Y=cy-X0*sn+Y0*cs;
+    if(X<l+4||X>r-4||Y<t||Y>b)continue;vis.push([X,Y,q]);if(vis.length>=(cities==='major'?10:18))break;
+  }
+  font(14,1);
+  for(const[X,Y]of vis){x.fillStyle='#ffe14a';x.strokeStyle='#111';x.lineWidth=1.5;x.beginPath();x.arc(X,Y,4,0,7);x.fill();x.stroke()}
+  for(const[X,Y,q]of vis){
+    const w=x.measureText(q.n).width+10,lx=Math.max(l+2,Math.min(r-w-2,X-w/2));
+    for(let i=0;i<7;i++){const ly=Y-28-i*22;if(ly<t)break;
+      if(boxes.some(k=>lx<k[0]+k[2]&&lx+w>k[0]&&ly<k[1]+k[3]&&ly+20>k[1]))continue;
+      boxes.push([lx,ly,w,20]);x.strokeStyle='#ffe14a';x.lineWidth=1;line(X,Y-4,Math.max(lx,Math.min(lx+w,X)),ly+20);
+      x.fillStyle='#0c0f12dd';x.fillRect(lx,ly,w,20);text(q.n,lx+w/2,ly+11,'#ffe14a');break}
   }
 }
 function setView(v){
@@ -416,10 +452,10 @@ function setView(v){
   if(p){load();tNear=0}else{stopCam();A.gRate=0}
 }
 $('point').onclick=()=>setView('point');$('back').onclick=()=>setView('pfd');
-$('north').onclick=()=>{A.held=false;tComp=0};
+$('north').onclick=()=>{A.held=false;A.n=null;tComp=0;tell('Reading compass')};
 let drag=null;
-cv.onpointerdown=e=>{if(view==='point'){drag=e.clientX;cv.setPointerCapture(e.pointerId)}};
-cv.onpointermove=e=>{if(drag==null||!A.n)return;const f=Math.max(W,H)/2/Math.tan(FOV/2*D);A.spin(Math.atan((e.clientX-drag)/f)/D);drag=e.clientX;A.held=true};
+cv.onpointerdown=e=>{if(view==='point'||(cities!=='off'&&!source)){drag=e.clientX;cv.setPointerCapture(e.pointerId)}};
+cv.onpointermove=e=>{if(drag==null||!A.n)return;const f=Math.max(W,H)/2/Math.tan(FOV/2*D);A.spin(view==='point'?Math.atan((e.clientX-drag)/f)/D:(e.clientX-drag)*48/Math.min(cv.clientHeight,W));drag=e.clientX;A.held=true};
 cv.onpointerup=cv.onpointercancel=()=>{drag=null};
 function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true;$('camB').textContent='Camera'}
 $('camB').onclick=async()=>{
@@ -430,6 +466,7 @@ $('camB').onclick=async()=>{
   catch(e){if(!stream)$('camB').textContent='No camera'}
 };
 let chosen=null;
+saveSet();
 $('pos').onclick=()=>{load();$('where').hidden=false;if(pos){const o=here();$('mAlt').value=Math.round(o.h*3.28084);$('mSpd').value=Math.round(pos.v*1.943844);$('mTrk').value=Math.round(pos.trk)}};
 $('mNo').onclick=()=>{$('where').hidden=true};
 $('near').oninput=()=>{
@@ -455,18 +492,20 @@ function frame(now){
   const n=performance.now(),ok=mode!=='idle'&&A.u&&n-lastMotion<700,gOk=mode!=='idle'&&gps.t&&n-gps.t<10000;
   if(!gOk&&mode==='live'){A.V=0;A.Vdot=0;A.trk=null;gps.vs=null}
   const hh=H<340?48:60,top=T,tw=Math.min(74,W*.18),vh=H-hh-top,cx=(W+IL-IR)/2,cy=top+vh/2,rad=Math.min(vh/2-22,(W-IL-IR-2*tw)/2-8),ppd=Math.min(vh,W)/48;
-  const P=ok?A.pitch:0,R=ok?A.roll:0;
-  horizon(cx,cy,ppd,P,R,rad,true);symbol(cx,cy,rad,ok?A.ball:0);
+  const useG=source===1,P=ok?A.pitch:0,R=ok?A.roll:0;
+  horizon(cx,cy,ppd,P,R,rad,true);
+  const hd=useG?A.trk:A.hdg==null?null:m360(A.hdg+A.decl);
+  if(cities!=='off'){if(mode!=='idle')load();if(ok&&hd!=null)drawCities(cx,cy,ppd,P,R,hd,IL+tw,W-IR-tw,top+4,H-hh-16,rad)}
+  symbol(cx,cy,rad,ok?A.ball:0);
   const th=Math.min(vh-24,420),ty=cy-th/2;
   tape(IL,ty,tw,th,gOk&&gps.spd!=null?gps.spd*1.943844:null,5,'GPS spd','knots',false);
   tape(W-IR-tw,ty,tw,th,gOk&&gps.alt!=null?gps.alt*3.28084:null,20,'GPS alt','feet',true);
-  const useG=source===2||(source===0&&A.trk!=null&&(gps.spd>5||A.hdg==null));
-  heading(cx,H-hh,hh,ok?(useG?A.trk:A.hdg):null,useG?'track':'mag',useG?'#ff7bff':'#fff');
+  heading(cx,H-hh,hh,ok?(useG?A.trk:A.hdg):null,useG?'track':'mag',useG?'#ff7bff':'#fff',ppd,!useG&&A.trk!=null?A.trk-A.decl:null);
   if(mode!=='idle'&&!ok){ // never leave a frozen horizon on screen
     x.fillStyle='#0c0f12cc';x.fillRect(IL+tw,top,W-IL-IR-2*tw,vh);x.strokeStyle='#ff4040';x.lineWidth=5;line(IL+tw,ty,W-IR-tw,ty+th);line(W-IR-tw,ty,IL+tw,ty+th);
     font(22,1);x.fillStyle='#0c0f12';x.fillRect(cx-85,cy-20,170,40);text('No attitude',cx,cy,'#ff6b6b');
   }
-  const tag=mode==='demo'?'Demo, not real data':mode==='live'&&!gOk?gps.err||'GPS lost':'';
+  const tag=n-noteT<2500&&note?note:mode==='demo'?'Demo, not real data':mode==='live'&&!gOk?gps.err||'GPS lost':'';
   if(tag){font(15,1);const w=x.measureText(tag).width+20;x.fillStyle='#ffe14a';x.fillRect(cx-w/2,H-hh-44,w,26);text(tag,cx,H-hh-31,'#111')}
   if(n-tText>200){tText=n;
     $('trk').textContent=gOk&&A.trk!=null?String(Math.round(A.trk)%360||360).padStart(3,'0')+'°':'---';
